@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>CineVault Admin</title>
+<style>
+:root{--bg:#15101f;--card:#221a31;--tx:#f3eefa;--mu:#a99dbd;--ac:#e8b24c;--ln:#382c4c;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0 auto;max-width:860px;padding:16px;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+h1{color:var(--ac);margin:0}h2{margin:20px 0 8px}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:8px 12px;max-width:100%}
+button{cursor:pointer}button:hover{border-color:var(--ac)}.pri,.on{background:var(--ac);color:#15101f}
+nav,.lin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.item{background:var(--card);border-radius:10px;padding:10px 12px;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center}
+.col{display:grid;gap:8px}fieldset{border:1px solid var(--ln);border-radius:10px}
+.capa{width:112px;padding:4px;display:grid;gap:4px;align-content:start;font-size:12px}.capa img{width:100%;aspect-ratio:2/3;object-fit:contain}
+.bar{height:10px;background:var(--card);border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
+iframe{width:100%;max-width:360px;aspect-ratio:16/9;border:0;background:#000}small{color:var(--mu)}
+#toast{position:fixed;bottom:12px;left:12px;right:12px;text-align:center;background:var(--tx);color:var(--bg);border-radius:8px;padding:8px}#toast:empty{display:none}
+</style>
+</head>
+<body>
+<h1>CineVault</h1><small id="modo"></small>
+<nav id="nav"></nav><main id="app"></main><div id="toast" role="status"></div>
+<script>
+const MODO_TESTE = false;
+const SENHA_ADMIN = 'h00ph4ck123admin';
+// Mesma configuração do index.html. Este arquivo contém todas as chaves: não publique.
+const CONFIG = {
+  contaCatalogo: { apiKey:'$2a$10$7QoxNaQ2RxUMh32LR0/32uZfh7uyzKAaZQc82AgTcrsRw0iB30TDy', binCatalogo:'6b31906c27a63f3294dd6802', binIndex:'6b3190b520bef432c7489d60', binReportes:'6b3190c527a63f3294dd6864', binRanking:'6b31912a27a63f3294dd68cc' },
+  // Cada bin de perfil começa com {"perfis":{}} e guarda vários usuários. Não mude a ordem das contas
+  contasPerfis: [
+    { apiKey:'$2a$10$MJL/JxHRId2/HHlGPRkpFu9DQNWX9QDIauaNbNxZyTXsLYcbefvHq', bins:['6b31930d20bef432c748a02c','6b31932020bef432c748a03b','6b31934827a63f3294dd6b15'] },
+    { apiKey:'$2a$10$YIXH3M8UOp6YKjCe2ocDgeuGxy1QJlAoQV1AKQf/YSPnyCTDVtWBC', bins:['6b3193de27a63f3294dd6b98','6b3193e527a63f3294dd6ba1','6b3193e927a63f3294dd6bae'] },
+    { apiKey:'$2a$10$ibQhKn986BclCTDi0II5o.k37HNsQPAlogdb91T/U3gkfn7QgX7.6', bins:['6b31944320bef432c748a150','6b31944827a63f3294dd6c00','6b31945027a63f3294dd6c08'] },
+    { apiKey:'$2a$10$SQkGgYaZ8yK.CtWwLlTu3.0cmhhKHcjuvDWBWA0od0SOoa76jDSAe', bins:['6b3194be20bef432c748a1e7','6b3194c427a63f3294dd6c78','6b3194ca27a63f3294dd6c7d'] },
+  ]
+};
+const LIMITE_KB=90;
+const ep=(titulo,okru)=>({titulo,duracaoMin:2,okru});
+const SEED={titulos:[
+ {id:'f1',tipo:'filme',titulo:'O Cofre de Âmbar',genero:'Suspense',ano:2025,duracaoMin:1,okru:'1000000000001',sinopse:'Uma arquivista encontra um rolo de filme que ninguém deveria ver.'},
+ {id:'f2',tipo:'filme',titulo:'Órbita Lenta',genero:'Ficção científica',ano:2024,duracaoMin:100,okru:'1000000000002',sinopse:'O último zelador de uma estação recebe uma visita.'},
+ {id:'s1',tipo:'serie',titulo:'Maré Alta',genero:'Drama',ano:2026,sinopse:'Uma cidade costeira e seus segredos.',temporadas:[
+  {numero:1,episodios:[ep('A chegada','1000000000003'),ep('O farol','1000000000004')]},
+  {numero:2,episodios:[ep('Retorno','1000000000005'),ep('Ressaca','1000000000006')]}]}
+]};
+
+/* Camada de serviço (igual à do index.html, mais apagar) */
+const LS={get:k=>JSON.parse(localStorage.getItem(k)),set:(k,v)=>localStorage.setItem(k,JSON.stringify(v))};
+const CC=CONFIG.contaCatalogo;
+function semear(){
+  if(!LS.get('cvm_'+CC.binCatalogo))LS.set('cvm_'+CC.binCatalogo,SEED);
+  if(!LS.get('cvm_'+CC.binIndex))LS.set('cvm_'+CC.binIndex,{usuarios:[]});
+  if(!LS.get('cvm_'+CC.binReportes))LS.set('cvm_'+CC.binReportes,{reportes:[]});
+  if(!LS.get('cvm_'+CC.binRanking))LS.set('cvm_'+CC.binRanking,{perfis:{}});
+  CONFIG.contasPerfis.flatMap(c=>c.bins).forEach(id=>{if(!LS.get('cvm_'+id))LS.set('cvm_'+id,{perfis:{}})});
+}
+async function req(conta,metodo,caminho,corpo,extra){
+  const r=await fetch('https://api.jsonbin.io/v3/b'+caminho,{method:metodo,headers:{'Content-Type':'application/json','X-Master-Key':conta==='cat'?CC.apiKey:CONFIG.contasPerfis[conta].apiKey,...extra},body:corpo&&JSON.stringify(corpo)});
+  if(!r.ok)throw Error('JSONBin respondeu '+r.status);
+  return r.json();
+}
+const api={
+  async ler(c,id){if(!MODO_TESTE)return(await req(c,'GET',`/${id}/latest`)).record;const d=LS.get('cvm_'+id);if(!d)throw Error('Dados não encontrados');return d},
+  async criar(c,dados,nome){if(!MODO_TESTE)return(await req(c,'POST','',dados,{'X-Bin-Private':'true','X-Bin-Name':nome})).metadata.id;const id='t'+Date.now();LS.set('cvm_'+id,dados);return id},
+  async atualizar(c,id,dados){if(!MODO_TESTE)return req(c,'PUT','/'+id,dados);LS.set('cvm_'+id,dados)}
+};
+
+const $=s=>document.querySelector(s),app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+/* Mesmo hash do index.html: identifica o perfil dentro do bin compartilhado */
+function hash(s){let h=2166136261;for(const c of s)h=Math.imul(h^c.codePointAt(0),16777619);return(h>>>0).toString(16)}
+const driveId=v=>{const x=String(v??'').trim();return(x.match(/\/d\/([\w-]{20,})/)||x.match(/[?&]id=([\w-]{20,})/)||x.match(/^([\w-]{20,})$/))?.[1]||''};
+const okId=v=>String(v).trim().match(/^\d+$|ok\.ru\/(?:videoembed|video|live)\/(\d+)/)?.slice(0,2).reverse().find(Boolean)||'';
+let bins=[],idx,reps=[],aba='catalogo',R=null,ocupado=false;
+function toast(m){$('#toast').textContent=m;clearTimeout(toast.t);toast.t=setTimeout(()=>$('#toast').textContent='',4000)}
+const kb=titulos=>new TextEncoder().encode(JSON.stringify({titulos})).length/1024;
+const todos=()=>bins.flatMap(b=>b.titulos);
+
+async function carregar(){
+  idx=await api.ler('cat',CC.binIndex);
+  bins=await Promise.all([CC.binCatalogo,...idx.catalogos||[]].map(async id=>({id,titulos:(await api.ler('cat',id)).titulos})));
+  reps=(await api.ler('cat',CC.binReportes)).reportes;
+}
+const gravarBin=b=>api.atualizar('cat',b.id,{titulos:b.titulos});
+async function novoBin(titulos){
+  const id=await api.criar('cat',{titulos},'cv-catalogo-'+(bins.length+1));
+  const i=await api.ler('cat',CC.binIndex);i.catalogos=[...i.catalogos||[],id];
+  await api.atualizar('cat',CC.binIndex,i);idx=i;bins.push({id,titulos});
+}
+/* Grava o título no bin atual, ou em outro com espaço, ou cria um novo na Conta 1 */
+async function colocar(t){
+  if(kb([t])>LIMITE_KB)throw Error('Este título sozinho passa de 90 KB.');
+  const antigo=bins.find(b=>b.titulos.some(x=>x.id===t.id));
+  const com=b=>b.titulos.some(x=>x.id===t.id)?b.titulos.map(x=>x.id===t.id?t:x):[...b.titulos,t];
+  const destino=[antigo,...bins].find(b=>b&&kb(com(b))<=LIMITE_KB);
+  if(destino){const l=com(destino);await api.atualizar('cat',destino.id,{titulos:l});destino.titulos=l}
+  else{await novoBin([t]);toast('Novo bin de catálogo criado')}
+  if(antigo&&antigo!==destino){antigo.titulos=antigo.titulos.filter(x=>x.id!==t.id);await gravarBin(antigo)}
+}
+
+/* Telas */
+const vazioEp=()=>({titulo:'',duracaoMin:45,okru:''});
+const novo=()=>({tipo:'filme',titulo:'',genero:'',ano:new Date().getFullYear(),sinopse:'',capa:'',duracaoMin:90,okru:'',drive:'',temporadas:[{numero:1,episodios:[vazioEp()]}]});
+const inp=(p,v,r,extra='')=>`<input data-p="${p}" value="${esc(v)}" placeholder="${r}" aria-label="${r}" ${extra}>`;
+const video=(p,o,filme=!p)=>`${inp(p+'duracaoMin',o.duracaoMin,'Duração (min)','type="number" min="1" required style="width:100px"')}${filme?inp('drive',o.drive||'','Link do Google Drive',o.okru?'':'required')+(o.okru&&!o.drive?'<small>Este filme ainda usa o OK.ru. Cole o link do Drive para trocar.</small>':''):inp(p+'okru',o.okru,'Link ou ID do OK.ru','required')}<button type="button" data-a="testar" data-v="${p}">Testar</button>`;
+function formulario(){
+  if(!R)return'';
+  const temps=R.temporadas?.map((s,a)=>`<fieldset><legend>Temporada ${s.numero}</legend>${s.episodios.map((e,b)=>`<div class="lin"><small>${b+1}</small>${inp(`temporadas.${a}.episodios.${b}.titulo`,e.titulo,'Título do episódio','required')}${video(`temporadas.${a}.episodios.${b}.`,e)}</div>`).join('')}<button type="button" data-a="maisEp" data-v="${a}">+ Episódio</button> ${s.episodios.length>1?`<button type="button" data-a="menosEp" data-v="${a}">Remover último</button>`:''}</fieldset>`).join('');
+  return`<form id="f" class="col"><h2>${R.id?'Editar':'Novo'} título</h2><select data-p="tipo" ${R.id?'disabled':''}><option value="filme">Filme</option><option value="serie" ${R.tipo==='serie'?'selected':''}>Série</option></select>${inp('titulo',R.titulo,'Título','required')}<div class="lin">${inp('genero',R.genero,'Gênero','required')}${inp('ano',R.ano,'Ano','type="number" required')}</div><textarea data-p="sinopse" placeholder="Sinopse">${esc(R.sinopse)}</textarea>${inp('capa',R.capa||'','URL da capa (opcional)')}<div class="lin"><button type="button" data-a="capas">Procurar capa pelo nome</button></div><div id="capas" class="lin"></div>
+  ${R.tipo==='filme'?`<div class="lin">${video('',R)}</div>`:`${temps}<div class="lin"><button type="button" data-a="maisTemp">+ Temporada</button>${R.temporadas.length>1?'<button type="button" data-a="menosTemp">Remover última temporada</button>':''}</div>`}
+  <div class="lin"><button class="pri">Salvar</button><button type="button" data-a="cancelar">Cancelar</button></div><div id="previa"></div></form>`;
+}
+const telas={
+  catalogo:()=>bins.map((b,i)=>{const n=kb(b.titulos);return`<small>Bin ${i+1}: ${n.toFixed(1)} de 100 KB</small><div class="bar"><i style="width:${Math.min(n,100)}%;${n>LIMITE_KB?'background:#e5546c':''}"></i></div>`}).join('')
+    +`<div class="lin"><button class="pri" data-a="novo">Adicionar filme ou série</button></div>${formulario()}`
+    +(R?'':todos().map(t=>`<div class="item"><span>${esc(t.titulo)} <small>${t.tipo==='serie'?'Série':'Filme'}, ${esc(t.ano)}</small></span><span><button data-a="editar" data-v="${esc(t.id)}">Editar</button> <button data-a="excluir" data-v="${esc(t.id)}">Excluir</button></span></div>`).join('')),
+  usuarios:()=>`<h2>Usuários (${idx.usuarios.length})</h2>`+(idx.usuarios.map(u=>`<div class="item"><span>${esc(u.nome||'Nome indisponível')} <small>${esc(u.email)}<br>Conta ${u.conta+1} de ${CONFIG.contasPerfis.length}, cadastro: ${u.criadoEm?new Date(u.criadoEm).toLocaleDateString('pt-BR'):'não registrado'}</small></span><button data-a="remover" data-v="${esc(u.email)}">Remover</button></div>`).join('')||'<p>Nenhum usuário cadastrado.</p>'),
+  reportes:()=>'<h2>Vídeo indisponível</h2>'+(reps.map((r,i)=>{const t=todos().find(t=>t.id===r.titulo),[,a,b]=String(r.episodio).split(':');return`<div class="item"><span>${esc(t?.titulo||'Título removido')} <small>${a!==undefined?`T${+a+1} E${+b+1}, `:''}${esc(new Date(r.data).toLocaleString('pt-BR'))}</small></span><span>${t?`<button data-a="corrigir" data-v="${i}">Editar link</button> `:''}<button data-a="limpar" data-v="${i}">Limpar aviso</button></span></div>`}).join('')||'<p>Nenhum aviso pendente.</p>'),
+  backup:()=>'<h2>Backup</h2><p>Inclui catálogo e índice de usuários. Perfis, senhas e progresso ficam fora.</p><button class="pri" data-a="exportar">Baixar backup .json</button><p><label>Restaurar de um arquivo<br><input type="file" id="arq" accept=".json"></label></p>'
+};
+function render(){
+  $('#nav').innerHTML=[['catalogo','Catálogo'],['usuarios','Usuários'],['reportes',`Reportes (${reps.length})`],['backup','Backup']].map(([k,n])=>`<button data-aba="${k}" class="${aba===k?'on':''}">${n}</button>`).join('');
+  app.innerHTML=telas[aba]();
+}
+/* Capas vindas da Wikipédia (em português e inglês): sem cadastro e sem chave */
+async function wiki(lingua,params){
+  const r=await fetch(`https://${lingua}.wikipedia.org/w/api.php?`+new URLSearchParams({action:'query',format:'json',formatversion:2,origin:'*',redirects:1,prop:'pageimages|langlinks',piprop:'thumbnail',pithumbsize:500,pilicense:'any',pilimit:20,lllang:'en',lllimit:20,...params}));
+  if(!r.ok)throw Error('Wikipédia respondeu '+r.status);
+  return((await r.json()).query?.pages||[]).sort((a,b)=>(a.index||0)-(b.index||0));
+}
+const busca=q=>({generator:'search',gsrsearch:q,gsrlimit:8});
+async function capas(){
+  const titulo=R.titulo.trim(),alvo=R,serie=R.tipo==='serie';
+  if(!titulo)throw Error('Escreva o título primeiro.');
+  $('#capas').textContent='Procurando…';
+  const lista=await Promise.all([wiki('pt',busca(`${titulo} ${serie?'série':'filme'}`)),wiki('en',busca(`${titulo} ${serie?'TV series':'film'}`))]).catch(e=>{$('#capas').textContent='';throw e});
+  const[pt,en]=lista,nomes=pt.flatMap(p=>p.langlinks||[]).map(l=>l.title).slice(0,8);
+  const ligados=nomes.length?await wiki('en',{titles:nomes.join('|')}):[];
+  if(R!==alvo||!$('#capas'))return;
+  const vistas=new Set(),achadas=[...ligados,...en,...pt].filter(p=>{const u=p.thumbnail?.source;return u&&!vistas.has(u)&&vistas.add(u)}).slice(0,12);
+  $('#capas').innerHTML=achadas.map(p=>`<button type="button" class="capa" data-a="escolher" data-v="${esc(p.thumbnail.source)}"><img src="${esc(p.thumbnail.source)}" alt=""><span>${esc(p.title)}</span></button>`).join('')||'Nenhuma capa encontrada. Tente o título original ou cole a URL.';
+}
+function previaDrive(valor){
+  const id=driveId(valor);
+  $('#previa').innerHTML=id?`<small>Dê play para confirmar. O arquivo precisa estar compartilhado como "Qualquer pessoa com o link".</small><br><iframe src="https://drive.google.com/file/d/${id}/preview" allow="autoplay; fullscreen" allowfullscreen title="Prévia"></iframe>`:'<small>Link do Google Drive não reconhecido.</small>';
+}
+function previa(valor){
+  const id=okId(valor);
+  $('#previa').innerHTML=id?`<small>Prévia do ID ${id}. Dê play para confirmar que o vídeo abre.</small><br><iframe src="https://ok.ru/videoembed/${id}" allow="fullscreen" allowfullscreen title="Prévia"></iframe>`:'<small>Link ou ID do OK.ru não reconhecido.</small>';
+}
+const ler=p=>p.split('.').reduce((o,k)=>o[k],R);
+function escrever(p,v){const k=p.split('.'),u=k.pop();k.reduce((o,x)=>o[x],R)[u]=v}
+function editar(id){R=structuredClone({...novo(),...todos().find(t=>t.id===id)});aba='catalogo';render()}
+
+const acoes={
+  novo(){R=novo();render()},cancelar(){R=null;render()},editar,
+  testar(p){!p&&(R.drive||!R.okru)?previaDrive(R.drive):previa(ler(p+'okru'))},
+  capas,
+  escolher(u){R.capa=u;$('[data-p="capa"]').value=u;document.querySelectorAll('.capa').forEach(x=>x.classList.toggle('on',x.dataset.v===u))},
+  maisEp(a){R.temporadas[a].episodios.push(vazioEp());render()},
+  menosEp(a){R.temporadas[a].episodios.pop();render()},
+  maisTemp(){R.temporadas.push({numero:R.temporadas.length+1,episodios:[vazioEp()]});render()},
+  menosTemp(){R.temporadas.pop();render()},
+  async excluir(id){if(!confirm('Excluir este título?'))return;const b=bins.find(b=>b.titulos.some(t=>t.id===id)),l=b.titulos.filter(t=>t.id!==id);await api.atualizar('cat',b.id,{titulos:l});b.titulos=l;render()},
+  async remover(email){
+    if(!confirm(`Remover ${email} e apagar o perfil?`))return;
+    const i=await api.ler('cat',CC.binIndex),u=i.usuarios.find(x=>x.email===email);
+    if(!u){idx=i;render();return}
+    i.usuarios=i.usuarios.filter(x=>x.email!==email);
+    await api.atualizar('cat',CC.binIndex,i);idx=i;render();
+    try{
+      /* O bin é compartilhado: apaga só a entrada desta pessoa */
+      const r=await api.ler(u.conta,u.binId);
+      if(r.perfis){delete r.perfis[hash(email)];await api.atualizar(u.conta,u.binId,r)}
+      toast('Usuário removido');
+    }catch(e){toast('Removido do índice, mas o perfil não foi apagado.')}
+  },
+  corrigir(i){const r=reps[i];editar(r.titulo);const[,a,b]=String(r.episodio).split(':'),p=a!==undefined?`temporadas.${a}.episodios.${b}.`:'';const el=$('[data-p="drive"]')&&!R.okru?$('[data-p="drive"]'):$(`[data-p="${p}okru"]`)||$('[data-p="drive"]');if(el){el.focus();el.dataset.p==='drive'?previaDrive(el.value):previa(el.value)}},
+  async limpar(i){const alvo=reps[i],r=await api.ler('cat',CC.binReportes);r.reportes=r.reportes.filter(x=>x.data!==alvo.data||x.episodio!==alvo.episodio);await api.atualizar('cat',CC.binReportes,r);reps=r.reportes;render()},
+  async exportar(){
+    await carregar();
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify({app:'CineVault',data:new Date().toISOString(),catalogo:{titulos:todos()},index:idx},null,2)],{type:'application/json'}));
+    a.download=`cinevault-backup-${new Date().toISOString().slice(0,10)}.json`;a.click();
+  }
+};
+async function restaurar(arq){
+  const d=JSON.parse(await arq.text()),l=d.catalogo?.titulos,us=d.index?.usuarios;
+  if(d.app!=='CineVault'||!Array.isArray(l)||!Array.isArray(us))throw Error('Arquivo de backup inválido.');
+  if(!confirm(`Substituir os dados atuais por ${l.length} títulos e ${us.length} usuários? Cadastros posteriores ao backup sairão do índice.`))return;
+  const grupos=[[]];
+  for(const t of l){if(kb([...grupos.at(-1),t])>LIMITE_KB&&grupos.at(-1).length)grupos.push([]);grupos.at(-1).push(t)}
+  await carregar();
+  for(let i=0;i<Math.max(grupos.length,bins.length);i++){
+    if(!bins[i])await novoBin(grupos[i]);else{bins[i].titulos=grupos[i]||[];await gravarBin(bins[i])}
+  }
+  await api.atualizar('cat',CC.binIndex,{...d.index,usuarios:us,catalogos:bins.slice(1).map(b=>b.id)});
+  await carregar();render();toast('Backup restaurado');
+}
+async function executar(fn){
+  if(ocupado)return;ocupado=true;
+  try{await fn()}catch(e){toast('Falhou: '+e.message)}finally{ocupado=false}
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const{a,v,aba:t}=b.dataset;
+  if(t){aba=t;R=null;render()}else if(a)executar(()=>acoes[a](v));
+});
+document.addEventListener('input',e=>{const p=e.target.dataset.p;if(p&&R)escrever(p,e.target.value)});
+document.addEventListener('change',e=>{
+  const el=e.target,p=el.dataset.p;
+  if(el.id==='arq'&&el.files[0])executar(()=>restaurar(el.files[0]));
+  else if(p==='tipo'){R.tipo=el.value;render()}
+  else if(p==='drive'){previaDrive(el.value)}
+  else if(p?.endsWith('okru')){const id=okId(el.value);if(id){el.value=id;escrever(p,id)}previa(el.value)}
+});
+document.addEventListener('submit',e=>{
+  e.preventDefault();
+  if(e.target.id==='login'){e.target.senha.value===SENHA_ADMIN?abrirPainel():toast('Senha incorreta.');return}
+  executar(async()=>{
+    const t=structuredClone(R),videos=t.tipo==='filme'?[t]:t.temporadas.flatMap(s=>s.episodios);
+    for(const v of videos){
+      v.duracaoMin=+v.duracaoMin;
+      if(t.tipo==='filme'&&v.drive?.trim()){v.drive=driveId(v.drive);if(!v.drive)throw Error('Link do Google Drive inválido.');delete v.okru;continue}
+      delete v.drive;v.okru=okId(v.okru);if(!v.okru)throw Error(t.tipo==='filme'?'Informe o link do Google Drive.':'Há um link do OK.ru inválido.');
+    }
+    if(t.tipo==='filme')delete t.temporadas;else{delete t.okru;delete t.duracaoMin}
+    t.ano=+t.ano;t.id||=t.tipo[0]+Date.now();
+    await colocar(t);R=null;render();toast('Título salvo');
+  });
+});
+async function abrirPainel(){
+  app.textContent='Carregando…';
+  try{await carregar();render()}catch(e){app.textContent='Não foi possível carregar: '+e.message}
+}
+if(MODO_TESTE){
+  semear();$('#modo').innerHTML='MODO TESTE <button id="reset">Resetar dados</button>';
+  $('#reset').onclick=()=>{Object.keys(localStorage).filter(k=>/^cv(m)?_/.test(k)).forEach(k=>localStorage.removeItem(k));location.reload()};
+  abrirPainel();
+}else app.innerHTML='<form id="login" class="col"><h2>Administração CineVault</h2><input type="password" name="senha" placeholder="Senha administrativa" required><button class="pri">Entrar</button></form>';
+</script>
+</body>
+</html>
